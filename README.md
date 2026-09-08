@@ -186,14 +186,87 @@ powershell -NoProfile -ExecutionPolicy Bypass -File src/test/scripts/smoke.ps1
 
 ## 生产化清单
 
-- [ ] 替换 `gateway.jwt.secret` / `gateway.security.aes-key` / `sign-secret` 为强随机值
-- [ ] 配置真实 RSA 密钥对（启用 per-request key 协商）
-- [ ] `users` 替换为用户中心 / DB（密码用 `{bcrypt}...`）
-- [ ] `csrf-allowed-origins` 收敛到实际前端域名
-- [ ] 下游路由 `uri` 指向真实服务
-- [ ] HTTPS 终结（nginx / load balancer），cookie 标记 `secure: true`
-- [ ] 日志脱敏（避免 accessToken / signKey 落盘）
-- [ ] 监控：限流计数、黑名单大小、过滤器拒绝率
+生产环境使用 `--spring.profiles.active=prod`，配置模板见 [application-prod.yml](src/main/resources/application-prod.yml)。
+[SecurityConfigValidator](src/main/java/com/blog/gateway/config/SecurityConfigValidator.java) 会在 Netty 端口绑定前对所有必填密钥做 fail-fast 校验（缺失 / 未解析占位符 / 长度不足 / 非法 hex 均直接退出）。
+
+### 一、必换密钥（启动期强校验，缺失即拒绝启动）
+
+| # | 配置项 | 环境变量 | 生成命令 | 要求 |
+|---|---|---|---|---|
+| 1 | `gateway.jwt.secret` | `GATEWAY_JWT_SECRET` | `openssl rand -base64 48 \| tr -d '\n'` | ≥32 字节（UTF-8 原始字节，非 base64 解码） |
+| 2 | `gateway.security.aes-key` | `GATEWAY_SECURITY_AES_KEY` | `openssl rand -hex 32` | 64 个 hex 字符（32 字节），由 `hexToBytes` 解码 |
+| 3 | `gateway.security.sign-secret` | `GATEWAY_SECURITY_SIGN_SECRET` | `openssl rand -base64 48 \| tr -d '\n'` | ≥16 字节（用于派生 per-user signKey） |
+
+注入方式（任选其一）：
+
+```bash
+# 方式 A：环境变量
+export GATEWAY_JWT_SECRET="$(openssl rand -base64 48 | tr -d '\n')"
+export GATEWAY_SECURITY_AES_KEY="$(openssl rand -hex 32)"
+export GATEWAY_SECURITY_SIGN_SECRET="$(openssl rand -base64 48 | tr -d '\n')"
+java -jar blog-gateway-1.0.0.jar --spring.profiles.active=prod
+
+# 方式 B：配置中心 / Vault / KMS（application-prod.yml 里只留占位符）
+```
+
+> ⚠️ 占位符未设置时，Spring 可能将字面量 `${GATEWAY_JWT_SECRET}` 原样注入而非抛"无法解析"。`SecurityConfigValidator` 已显式拦截此情形并打印中文处置提示。
+
+### 二、可选密钥
+
+| # | 配置项 | 环境变量 | 生成命令 | 说明 |
+|---|---|---|---|---|
+| 4 | `gateway.security.rsa-private-key` | `GATEWAY_RSA_PRIVATE_KEY` | `openssl pkcs8 -topk8 -nocrypt -in rsa.pem -outform DER \| base64 -w0` | base64 的 PKCS#8 DER（无私钥头尾）。留空则禁用 RSA，仅走 AES 主密钥 |
+| 5 | `gateway.security.rsa-public-key` | `GATEWAY_RSA_PUBLIC_KEY` | `openssl rsa -in rsa.pem -pubout -outform DER \| base64 -w0` | base64 的 X.509 DER。与私钥配对，用于 per-request 密钥协商 |
+
+```bash
+# 生成 RSA 2048 位密钥对
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out rsa.pem
+```
+
+### 三、用户口令（必换）
+
+| # | 配置项 | 要求 |
+|---|---|---|
+| 6 | `gateway.users[].password` | 演示值为 `{noop}admin123` / `{noop}reader123`（明文）。生产必须改为 `{bcrypt}<hash>`，或直接把 `UserStore` 替换为用户中心 / DB 实现 |
+
+```bash
+# 生成新密码的 bcrypt 哈希（cost=10），前面拼 {bcrypt}
+htpasswd -bnBC 10 "" 'admin@2026' | tr -d ':\n'
+# 形如：{bcrypt}$2y$10$xxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+> `application-prod.yml` 中 `users: []` 已显式置空，覆盖演示账号；置空后内置 UserStore 无用户（登录返回 401），作为"尚未接入真实认证"的显式信号。
+
+### 四、配套加固（非密钥但与密钥安全强相关）
+
+- [ ] **Redis 必须加密码**：`application-prod.yml` 中 `spring.data.redis.password` 为必填占位符 `${REDIS_PASSWORD}`；Redis 不暴露公网
+- [ ] **CSRF 来源收敛**：`gateway.security.csrf-allowed-origins` 改为真实前端域名（删除 localhost）
+- [ ] **下游路由指向真实服务**：`BLOG_SERVICE_URI` / `USER_SERVICE_URI` 环境变量
+- [ ] **HTTPS 终结**：nginx / LB 前置 HTTPS；[AuthController](src/main/java/com/blog/gateway/controller/AuthController.java) 登录 Set-Cookie 改 `secure=true`
+- [ ] **日志脱敏**：避免 accessToken / signKey / nonce 落盘
+- [ ] **监控**：限流计数、黑名单大小、过滤器拒绝率
+
+### 五、替换后必做：失效旧凭据
+
+更换 `jwt.secret` / `sign-secret` / `aes-key` 后，旧 token、旧 signKey、已加密会话全部失效。需清 Redis 并让用户重新登录：
+
+```bash
+redis-cli --scan --pattern 'gw:*' | xargs -r redis-cli del
+# gw:nonce:*（防重放） gw:blacklist:*（登出黑名单） gw:rl:*（限流计数）
+```
+
+### 验证
+
+```bash
+# 1. 不设密钥启动 → 应立即退出并打印中文提示，Netty 未绑定
+java -jar blog-gateway-1.0.0.jar --spring.profiles.active=prod
+# 期望：[配置校验失败] gateway.jwt.secret 是未解析的占位符（${GATEWAY_JWT_SECRET}）...
+
+# 2. 设置合法密钥后启动 → 应正常启动
+export GATEWAY_JWT_SECRET="..." GATEWAY_SECURITY_AES_KEY="..." GATEWAY_SECURITY_SIGN_SECRET="..." REDIS_PASSWORD="..."
+java -jar blog-gateway-1.0.0.jar --spring.profiles.active=prod
+# 期望：Security configuration validated ... Started GatewayApplication
+```
 
 ## 许可
 
