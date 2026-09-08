@@ -223,11 +223,34 @@ java -jar blog-gateway-1.0.0.jar --spring.profiles.active=prod
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out rsa.pem
 ```
 
-### 三、用户口令（必换）
+### 三、数据库凭证（必配）
 
-| # | 配置项 | 要求 |
+用户表已迁移至 MySQL（R2DBC 反应式驱动），连接信息由环境变量注入，`application-prod.yml` 中为占位符。
+
+| # | 配置项 | 环境变量 | 要求 |
+|---|---|---|---|
+| 6 | `spring.r2dbc.url` | `R2DBC_URL` | 默认 `r2dbc:mysql://mysql:3306/blog_gateway`，需指向生产 MySQL 实例 |
+| 7 | `spring.r2dbc.username` | `R2DBC_USERNAME` | 生产专用数据库账号，最小权限（仅 `gateway_user` 表 SELECT/INSERT/UPDATE） |
+| 8 | `spring.r2dbc.password` | `R2DBC_PASSWORD` | 强随机密码，不走默认值；建议定期轮换 |
+
+> MySQL 实例不可暴露公网；数据库账号仅授予 `gateway_user` 表的 SELECT / INSERT / UPDATE 权限，禁止 DROP / ALTER。
+
+### 四、用户口令（必换）
+
+| # | 位置 | 要求 |
 |---|---|---|
-| 6 | `gateway.users[].password` | 演示值为 `{noop}admin123` / `{noop}reader123`（明文）。生产必须改为 `{bcrypt}<hash>`，或直接把 `UserStore` 替换为用户中心 / DB 实现 |
+| 9 | MySQL `gateway_user.password` 列 | 演示值为 `{noop}admin123` / `{noop}reader123`（明文）。生产必须改为 `{bcrypt}<hash>`，或由用户中心统一管理 |
+
+```sql
+-- 更新已有用户的口令为 bcrypt（示例）
+UPDATE gateway_user
+SET password = '{bcrypt}$2y$10$xxxxxxxxxxxxxxxxxxxxxxxxxx'
+WHERE username = 'admin';
+
+-- 新增生产用户
+INSERT INTO gateway_user (username, password, permissions)
+VALUES ('ops_admin', '{bcrypt}$2y$10$...', 'blog:read,blog:manage,user:read');
+```
 
 ```bash
 # 生成新密码的 bcrypt 哈希（cost=10），前面拼 {bcrypt}
@@ -235,18 +258,19 @@ htpasswd -bnBC 10 "" 'admin@2026' | tr -d ':\n'
 # 形如：{bcrypt}$2y$10$xxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-> `application-prod.yml` 中 `users: []` 已显式置空，覆盖演示账号；置空后内置 UserStore 无用户（登录返回 401），作为"尚未接入真实认证"的显式信号。
+> 演示账号 admin/reader 仅在 `schema.sql` 初始化时写入，生产建库后应删除或重置其口令。
 
-### 四、配套加固（非密钥但与密钥安全强相关）
+### 五、配套加固（非密钥但与密钥安全强相关）
 
 - [ ] **Redis 必须加密码**：`application-prod.yml` 中 `spring.data.redis.password` 为必填占位符 `${REDIS_PASSWORD}`；Redis 不暴露公网
+- [ ] **MySQL 网络隔离**：MySQL 仅允许网关 IP 访问，账号最小权限（见上）
 - [ ] **CSRF 来源收敛**：`gateway.security.csrf-allowed-origins` 改为真实前端域名（删除 localhost）
 - [ ] **下游路由指向真实服务**：`BLOG_SERVICE_URI` / `USER_SERVICE_URI` 环境变量
 - [ ] **HTTPS 终结**：nginx / LB 前置 HTTPS；[AuthController](src/main/java/com/blog/gateway/controller/AuthController.java) 登录 Set-Cookie 改 `secure=true`
-- [ ] **日志脱敏**：避免 accessToken / signKey / nonce 落盘
-- [ ] **监控**：限流计数、黑名单大小、过滤器拒绝率
+- [ ] **日志脱敏**：避免 accessToken / signKey / nonce / SQL 中的 password 列落盘
+- [ ] **监控**：限流计数、黑名单大小、过滤器拒绝率、R2DBC 连接池水位
 
-### 五、替换后必做：失效旧凭据
+### 六、替换后必做：失效旧凭据
 
 更换 `jwt.secret` / `sign-secret` / `aes-key` 后，旧 token、旧 signKey、已加密会话全部失效。需清 Redis 并让用户重新登录：
 
@@ -262,10 +286,13 @@ redis-cli --scan --pattern 'gw:*' | xargs -r redis-cli del
 java -jar blog-gateway-1.0.0.jar --spring.profiles.active=prod
 # 期望：[配置校验失败] gateway.jwt.secret 是未解析的占位符（${GATEWAY_JWT_SECRET}）...
 
-# 2. 设置合法密钥后启动 → 应正常启动
-export GATEWAY_JWT_SECRET="..." GATEWAY_SECURITY_AES_KEY="..." GATEWAY_SECURITY_SIGN_SECRET="..." REDIS_PASSWORD="..."
+# 2. 设置合法密钥 + MySQL 凭证后启动 → 应正常启动
+export GATEWAY_JWT_SECRET="..." GATEWAY_SECURITY_AES_KEY="..." GATEWAY_SECURITY_SIGN_SECRET="..." \
+       REDIS_PASSWORD="..." R2DBC_URL="r2dbc:mysql://mysql:3306/blog_gateway" \
+       R2DBC_USERNAME="gw_user" R2DBC_PASSWORD="..."
 java -jar blog-gateway-1.0.0.jar --spring.profiles.active=prod
 # 期望：Security configuration validated ... Started GatewayApplication
+# 且 R2DBC 连接池初始化成功（无连接异常）
 ```
 
 ## 许可
