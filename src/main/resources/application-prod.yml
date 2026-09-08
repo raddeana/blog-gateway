@@ -1,0 +1,135 @@
+# =============================================================================
+# Blog Gateway —— 生产环境配置模板
+#
+# 用法:
+#   java -jar blog-gateway-1.0.0.jar --spring.profiles.active=prod
+#
+# 本文件不包含任何真实密钥：所有敏感项均通过环境变量注入（${...}）。
+# 未给出默认值的占位符（如 ${GATEWAY_JWT_SECRET}）在环境变量缺失时启动直接失败（fail-fast），
+# 避免误用默认/演示密钥上线。
+#
+# 密钥生成参考（见 README「上线前密钥替换清单」）:
+#   GATEWAY_JWT_SECRET        : openssl rand -base64 48 | tr -d '\n'
+#   GATEWAY_SECURITY_AES_KEY  : openssl rand -hex 32
+#   GATEWAY_SECURITY_SIGN_SECRET: openssl rand -base64 48 | tr -d '\n'
+#   Redis 密码 / RSA 密钥对     : 由运维/密钥管理系统(Vault/KMS)签发
+# =============================================================================
+
+server:
+  port: ${SERVER_PORT:8080}
+  # 生产建议前置 HTTPS 终结(nginx/LB)；网关本身若直连需开启 SSL
+  shutdown: graceful
+
+spring:
+  application:
+    name: blog-gateway
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+  # ---------- Redis（防重放 nonce / token 黑名单 / 限流计数，必须带密码、不可公网暴露） ----------
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      database: ${REDIS_DATABASE:0}
+      timeout: 2000ms
+      lettuce:
+        pool:
+          max-active: 32
+          max-idle: 16
+          min-idle: 2
+        # 生产建议开启连接保活/自动重连
+        shutdown-timeout: 200ms
+
+  # ---------- 下游服务路由（uri 指向真实微服务，由环境变量注入） ----------
+  cloud:
+    gateway:
+      discovery:
+        locator:
+          enabled: false
+      routes:
+        - id: blog-service
+          uri: ${BLOG_SERVICE_URI:http://blog-service:9001}
+          predicates:
+            - Path=/api/blog/**
+        - id: blog-admin
+          uri: ${BLOG_SERVICE_URI:http://blog-service:9001}
+          predicates:
+            - Path=/api/blog/admin/**
+        - id: user-service
+          uri: ${USER_SERVICE_URI:http://user-service:9002}
+          predicates:
+            - Path=/api/user/**
+
+# ============================ 业务配置 ========================================
+gateway:
+  # ---------- JWT：secret 为必填，缺失则启动失败 ----------
+  jwt:
+    secret: ${GATEWAY_JWT_SECRET}
+    access-token-ttl: ${GATEWAY_ACCESS_TOKEN_TTL:900}        # 15 min
+    refresh-token-ttl: ${GATEWAY_REFRESH_TOKEN_TTL:604800}   # 7 days
+    secondary-token-ttl: ${GATEWAY_SECONDARY_TOKEN_TTL:300}  # 5 min
+
+  security:
+    # AES-256-GCM 主密钥：必填，64 位 hex（32 字节），由 hexToBytes 解码
+    aes-key: ${GATEWAY_SECURITY_AES_KEY}
+
+    # RSA 密钥对（可选）：base64 的 DER，无私钥头尾。
+    # 私钥 PKCS#8: openssl pkcs8 -topk8 -nocrypt -in rsa.pem -outform DER | base64 -w0
+    # 公钥 X.509: openssl rsa -in rsa.pem -pubout -outform DER | base64 -w0
+    # 留空字符串则禁用 per-request 密钥协商，仅使用 AES 主密钥通道。
+    rsa-private-key: ${GATEWAY_RSA_PRIVATE_KEY:}
+    rsa-public-key: ${GATEWAY_RSA_PUBLIC_KEY:}
+
+    # HMAC 主密钥：必填，用于派生 per-user signKey（UTF-8 字节）
+    sign-secret: ${GATEWAY_SECURITY_SIGN_SECRET}
+
+    # 防重放
+    replay-timestamp-skew-seconds: ${GATEWAY_REPLAY_SKEW_SECONDS:300}
+    nonce-ttl-seconds: ${GATEWAY_NONCE_TTL_SECONDS:600}
+
+    # CSRF 允许来源：生产收敛为真实前端域名（逗号分隔），删除 localhost
+    csrf-allowed-origins: ${GATEWAY_CSRF_ALLOWED_ORIGINS:https://your-blog.example.com}
+
+    # 限流（按已登录用户 uid，未登录按 IP）
+    rate-limit:
+      enabled: true
+      window-seconds: ${GATEWAY_RATE_LIMIT_WINDOW:60}
+      max-requests: ${GATEWAY_RATE_LIMIT_MAX:120}
+
+    # 安全总开关：生产必须为 true
+    enabled: true
+
+  # ---------- 路由安全规则（路径 → 权限/二次校验/加密），与 dev 保持一致 ----------
+  route-rules:
+    - pattern: /api/blog/admin/**
+      required-permission: blog:manage
+      secondary: true
+      encrypt: true
+    - pattern: /api/blog/**
+      required-permission: blog:read
+      secondary: false
+      encrypt: false
+    - pattern: /api/user/**
+      required-permission: user:read
+      secondary: false
+      encrypt: false
+
+  # ---------- 用户存储 ----------
+  # 显式置空，覆盖 application.yml 中的演示账号(admin/admin123、reader/reader123)，
+  # 避免演示口令泄漏到生产。置空后内置 UserStore 无用户（登录返回 401），
+  # 作为「尚未接入真实认证」的显式信号 —— 上线前必须：
+  #   1) 将 UserStore 替换为调用用户中心 / 数据库的实现（推荐），或
+  #   2) 在此配置真实用户，password 必须为 {bcrypt}<hash>，严禁 {noop} 明文。
+  users: []
+
+# ============================ 日志 ============================================
+logging:
+  level:
+    root: WARN
+    com.blog.gateway: ${GATEWAY_LOG_LEVEL:INFO}
+    org.springframework.cloud.gateway: WARN
+  # 生产建议输出 JSON 结构化日志到标准输出，由日志平台采集；不要落盘敏感 token
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"
