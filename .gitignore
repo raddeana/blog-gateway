@@ -1,0 +1,33 @@
+# ===== Maven build output =====
+target/
+*.jar
+*.war
+
+# ===== Logs =====
+*.log
+
+# ===== IDE / editor =====
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.project
+.classpath
+.settings/
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== Java =====
+*.class
+hs_err_pid*
+replay_pid*
+
+# ===== Env / secrets =====
+.env
+.env.*
+*.pem
+*.key

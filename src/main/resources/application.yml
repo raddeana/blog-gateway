@@ -1,0 +1,88 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: blog-gateway
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      timeout: 2000ms
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 0
+  cloud:
+    gateway:
+      discovery:
+        locator:
+          enabled: false
+      # Auth endpoints (/auth/**) are served by the gateway itself and are NOT proxied.
+      routes:
+        - id: blog-service
+          uri: http://127.0.0.1:9001
+          predicates:
+            - Path=/api/blog/**
+        - id: blog-admin
+          uri: http://127.0.0.1:9001
+          predicates:
+            - Path=/api/blog/admin/**
+        - id: user-service
+          uri: http://127.0.0.1:9002
+          predicates:
+            - Path=/api/user/**
+
+# ====== Custom configuration ======
+gateway:
+  jwt:
+    secret: "zH3vK8qLm9TbRwYpA2cN6sFjU7xDgEoI0vB1hM5rP4="
+    access-token-ttl: 900        # 15 min
+    refresh-token-ttl: 604800    # 7 days
+    secondary-token-ttl: 300     # 5 min
+  security:
+    aes-key: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    # RSA key pair for optional per-request key exchange (X-Data-Key).
+    # Leave as placeholder strings to disable RSA and use the master AES key only.
+    rsa-private-key: "demo-private-key"
+    rsa-public-key: "demo-public-key"
+    sign-secret: "gateway-default-sign-secret-change-me"
+    replay-timestamp-skew-seconds: 300
+    nonce-ttl-seconds: 600
+    csrf-allowed-origins:
+      - "http://localhost:8080"
+      - "http://localhost:5173"
+    rate-limit:
+      enabled: true
+      window-seconds: 60
+      max-requests: 120
+    enabled: true
+  # path-pattern -> security rules (single source of truth for permission/secondary/encrypt)
+  route-rules:
+    - pattern: /api/blog/admin/**
+      required-permission: blog:manage
+      secondary: true
+      encrypt: true
+    - pattern: /api/blog/**
+      required-permission: blog:read
+      secondary: false
+      encrypt: false
+    - pattern: /api/user/**
+      required-permission: user:read
+      secondary: false
+      encrypt: false
+  # in-memory demo users (replace with a user service / DB in production).
+  # password uses DelegatingPasswordEncoder conventions: {noop}=plain, {bcrypt}=BCrypt.
+  users:
+    - username: admin
+      password: "{noop}admin123"
+      permissions: [blog:read, blog:manage, user:read]
+    - username: reader
+      password: "{noop}reader123"
+      permissions: [blog:read]
+
+logging:
+  level:
+    com.blog.gateway: INFO
+    org.springframework.cloud.gateway: INFO
