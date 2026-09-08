@@ -1,37 +1,46 @@
 package com.blog.gateway.domain;
 
-import com.blog.gateway.config.GatewayProps;
 import com.blog.gateway.domain.entity.AuthUser;
+import com.blog.gateway.domain.entity.User;
+import com.blog.gateway.repository.UserRepository;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
 
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
 
 /**
- * In-memory user repository loaded from {@link GatewayProps#users()}.
+ * Reactive user lookup backed by MySQL via R2DBC.
  *
- * <p>For demo only. Replace with a reactive user service / DB lookup in production.
+ * <p>Maps the {@link User} entity to the {@link AuthUser} domain record,
+ * splitting the comma-separated permissions column into a list.
  */
 @Component
 public class UserStore {
 
-    private final Map<String, AuthUser> byUsername;
+    private final UserRepository userRepository;
 
-    public UserStore(GatewayProps props) {
-        List<GatewayProps.DemoUser> users = props.users() == null ? List.of() : props.users();
-        this.byUsername = users.stream()
-                .collect(Collectors.toUnmodifiableMap(
-                        GatewayProps.DemoUser::username,
-                        u -> new AuthUser(
-                                u.username(),                 // uid = username (demo)
-                                u.username(),
-                                u.password(),
-                                u.permissions() == null ? List.of() : u.permissions()
-                        )));
+    public UserStore(UserRepository userRepository) {
+        this.userRepository = userRepository;
     }
 
-    public AuthUser findByUsername(String username) {
-        return username == null ? null : byUsername.get(username);
+    public Mono<AuthUser> findByUsername(String username) {
+        if (username == null || username.isBlank()) {
+            return Mono.empty();
+        }
+        return userRepository.findByUsername(username.trim())
+                .map(this::toAuthUser);
+    }
+
+    private AuthUser toAuthUser(User u) {
+        List<String> perms = u.getPermissions() == null || u.getPermissions().isBlank()
+                ? List.of()
+                : Arrays.stream(u.getPermissions().split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .toList();
+        // uid = username (consistent with JWT subject, allows refresh/secondary to
+        // look up by username via findByUsername)
+        return new AuthUser(u.getUsername(), u.getUsername(), u.getPassword(), perms);
     }
 }

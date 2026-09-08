@@ -42,6 +42,18 @@ spring:
         # 生产建议开启连接保活/自动重连
         shutdown-timeout: 200ms
 
+  # ---------- R2DBC（MySQL 用户表，反应式非阻塞） ----------
+  r2dbc:
+    url: ${R2DBC_URL:r2dbc:mysql://mysql:3306/blog_gateway}
+    username: ${R2DBC_USERNAME}
+    password: ${R2DBC_PASSWORD}
+    pool:
+      max-size: 32
+      initial-size: 2
+  sql:
+    init:
+      mode: never            # 生产手动建表，不在启动时执行 schema.sql
+
   # ---------- 下游服务路由（uri 指向真实微服务，由环境变量注入） ----------
   cloud:
     gateway:
@@ -116,13 +128,8 @@ gateway:
       secondary: false
       encrypt: false
 
-  # ---------- 用户存储 ----------
-  # 显式置空，覆盖 application.yml 中的演示账号(admin/admin123、reader/reader123)，
-  # 避免演示口令泄漏到生产。置空后内置 UserStore 无用户（登录返回 401），
-  # 作为「尚未接入真实认证」的显式信号 —— 上线前必须：
-  #   1) 将 UserStore 替换为调用用户中心 / 数据库的实现（推荐），或
-  #   2) 在此配置真实用户，password 必须为 {bcrypt}<hash>，严禁 {noop} 明文。
-  users: []
+  # 用户存储已迁移至 MySQL（R2DBC），见 spring.r2dbc 配置。
+  # 生产用户由 DBA 管理，密码使用 {bcrypt} 前缀，严禁 {noop} 明文。
 
 # ============================ 日志 ============================================
 logging:

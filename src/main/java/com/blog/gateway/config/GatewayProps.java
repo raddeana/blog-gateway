@@ -12,15 +12,15 @@ import java.util.List;
  *   jwt:        {@link Jwt}
  *   security:   {@link Security}
  *   route-rules: List&lt;{@link RouteRule}&gt;
- *   users:      List&lt;{@link DemoUser}&gt;   (demo only)
  * </pre>
+ *
+ * <p>User storage has been migrated to MySQL via R2DBC — see {@code spring.r2dbc.*}.
  */
 @ConfigurationProperties(prefix = "gateway")
 public record GatewayProps(
         Jwt jwt,
         Security security,
-        List<RouteRule> routeRules,
-        List<DemoUser> users
+        List<RouteRule> routeRules
 ) {
 
     /** JWT signing configuration. */
@@ -52,12 +52,5 @@ public record GatewayProps(
             String requiredPermission,
             boolean secondary,
             boolean encrypt
-    ) {}
-
-    /** Demo user (in-memory). Replace with a user service / DB in production. */
-    public record DemoUser(
-            String username,
-            String password,
-            List<String> permissions
     ) {}
 }

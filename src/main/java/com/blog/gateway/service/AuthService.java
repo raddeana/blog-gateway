@@ -25,6 +25,7 @@ import java.util.UUID;
  * Authentication operations: login, logout, refresh, secondary password verify.
  *
  * <p>All methods are reactive ({@code Mono}-returning) to fit the WebFlux gateway.
+ * User lookup is backed by MySQL via R2DBC ({@link UserStore}).
  */
 @Service
 public class AuthService {
@@ -55,17 +56,20 @@ public class AuthService {
     }
 
     public Mono<LoginResponse> login(LoginRequest req) {
-        AuthUser user = userStore.findByUsername(req.username());
-        if (user == null || !passwordEncoder.matches(req.password(), user.encodedPassword())) {
-            return Mono.error(new BizException(ResultCode.UNAUTHORIZED, "invalid username or password"));
-        }
-        String signKey = signatureUtil.deriveKey(signSecret, user.uid());
-        String csrf = UUID.randomUUID().toString().replace("-", "");
-        String access = jwtUtil.issueAccess(user.uid(), user.username(), user.permissions());
-        String refresh = jwtUtil.issueRefresh(user.uid());
-        return Mono.just(new LoginResponse(
-                access, refresh, signKey, csrf, "Bearer", accessTtl, user.permissions()
-        ));
+        return userStore.findByUsername(req.username())
+                .switchIfEmpty(Mono.error(new BizException(ResultCode.UNAUTHORIZED, "invalid username or password")))
+                .flatMap(user -> {
+                    if (!passwordEncoder.matches(req.password(), user.encodedPassword())) {
+                        return Mono.error(new BizException(ResultCode.UNAUTHORIZED, "invalid username or password"));
+                    }
+                    String signKey = signatureUtil.deriveKey(signSecret, user.uid());
+                    String csrf = UUID.randomUUID().toString().replace("-", "");
+                    String access = jwtUtil.issueAccess(user.uid(), user.username(), user.permissions());
+                    String refresh = jwtUtil.issueRefresh(user.uid());
+                    return Mono.just(new LoginResponse(
+                            access, refresh, signKey, csrf, "Bearer", accessTtl, user.permissions()
+                    ));
+                });
     }
 
     /** Revoke the access token's jti for its remaining lifetime. */
@@ -97,31 +101,35 @@ public class AuthService {
             return Mono.error(new BizException(ResultCode.TOKEN_INVALID, "not a refresh token"));
         }
         String uid = claims.getSubject();
-        AuthUser user = userStore.findByUsername(uid);
-        if (user == null) {
-            return Mono.error(new BizException(ResultCode.UNAUTHORIZED, "user not found"));
-        }
-        String access = jwtUtil.issueAccess(user.uid(), user.username(), user.permissions());
-        return Mono.just(new LoginResponse(
-                access, req.refreshToken(),
-                signatureUtil.deriveKey(signSecret, uid),
-                UUID.randomUUID().toString().replace("-", ""),
-                "Bearer", accessTtl, user.permissions()
-        ));
+        return userStore.findByUsername(uid)
+                .switchIfEmpty(Mono.error(new BizException(ResultCode.UNAUTHORIZED, "user not found")))
+                .map(user -> {
+                    String access = jwtUtil.issueAccess(user.uid(), user.username(), user.permissions());
+                    return new LoginResponse(
+                            access, req.refreshToken(),
+                            signatureUtil.deriveKey(signSecret, uid),
+                            UUID.randomUUID().toString().replace("-", ""),
+                            "Bearer", accessTtl, user.permissions()
+                    );
+                });
     }
 
     /** Secondary password verification: returns a short-lived token. */
     public Mono<SecondaryAuthResponse> secondary(String uid, String rawPassword) {
-        AuthUser user = userStore.findByUsername(uid);
-        if (user == null || !passwordEncoder.matches(rawPassword, user.encodedPassword())) {
-            return Mono.error(new BizException(ResultCode.UNAUTHORIZED, "secondary password incorrect"));
-        }
-        String token = jwtUtil.issueSecondary(uid);
-        return Mono.just(new SecondaryAuthResponse(token, secondaryTtl));
+        return userStore.findByUsername(uid)
+                .switchIfEmpty(Mono.error(new BizException(ResultCode.UNAUTHORIZED, "secondary password incorrect")))
+                .flatMap(user -> {
+                    if (!passwordEncoder.matches(rawPassword, user.encodedPassword())) {
+                        return Mono.error(new BizException(ResultCode.UNAUTHORIZED, "secondary password incorrect"));
+                    }
+                    String token = jwtUtil.issueSecondary(uid);
+                    return Mono.just(new SecondaryAuthResponse(token, secondaryTtl));
+                });
     }
 
-    public List<String> permsForUid(String uid) {
-        AuthUser u = userStore.findByUsername(uid);
-        return u == null ? List.of() : u.permissions();
+    public Mono<List<String>> permsForUid(String uid) {
+        return userStore.findByUsername(uid)
+                .map(AuthUser::permissions)
+                .defaultIfEmpty(List.of());
     }
 }

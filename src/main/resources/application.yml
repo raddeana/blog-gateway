@@ -14,6 +14,17 @@ spring:
           max-active: 16
           max-idle: 8
           min-idle: 0
+  r2dbc:
+    url: r2dbc:mysql://127.0.0.1:3306/blog_gateway
+    username: root
+    password: ${MYSQL_PASSWORD:root}
+    pool:
+      max-size: 16
+      initial-size: 2
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
   cloud:
     gateway:
       discovery:
@@ -72,15 +83,6 @@ gateway:
       required-permission: user:read
       secondary: false
       encrypt: false
-  # in-memory demo users (replace with a user service / DB in production).
-  # password uses DelegatingPasswordEncoder conventions: {noop}=plain, {bcrypt}=BCrypt.
-  users:
-    - username: admin
-      password: "{noop}admin123"
-      permissions: [blog:read, blog:manage, user:read]
-    - username: reader
-      password: "{noop}reader123"
-      permissions: [blog:read]
 
 logging:
   level:

@@ -74,6 +74,12 @@ class GatewaySecurityIntegrationTest {
 
     @DynamicPropertySource
     static void overrideRoutes(DynamicPropertyRegistry registry) {
+        // Use H2 R2DBC in-memory DB (MySQL mode) for integration tests — no external MySQL needed
+        registry.add("spring.r2dbc.url", () -> "r2dbc:h2:mem:///blog_gateway_test;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        registry.add("spring.r2dbc.username", () -> "sa");
+        registry.add("spring.r2dbc.password", () -> "");
+        registry.add("spring.sql.init.mode", () -> "always");
+
         registry.add("spring.cloud.gateway.routes[0].id", () -> "blog-service");
         registry.add("spring.cloud.gateway.routes[0].uri", () -> MOCK_URI);
         registry.add("spring.cloud.gateway.routes[0].predicates[0]", () -> "Path=/api/blog/**");

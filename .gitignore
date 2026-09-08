@@ -15,6 +15,7 @@ target/
 .project
 .classpath
 .settings/
+.trae/
 
 # ===== OS =====
 .DS_Store
