@@ -22,6 +22,10 @@ public class SignatureUtil {
     /**
      * Derive a per-user signing key from the server master secret and user id,
      * so the JWT need not carry it. Returned as Base64 for client usage.
+     *
+     * @param serverSecret the global {@code gateway.security.sign-secret} value
+     * @param uid          the user identifier (JWT subject)
+     * @return Base64-encoded per-user HMAC key
      */
     public String deriveKey(String serverSecret, String uid) {
         byte[] raw = hmac(serverSecret.getBytes(StandardCharsets.UTF_8), uid.getBytes(StandardCharsets.UTF_8));
@@ -29,7 +33,19 @@ public class SignatureUtil {
     }
 
     /**
-     * Compute the request signature.
+     * Compute the HMAC-SHA256 signature of a request.
+     *
+     * <p>The signed payload is the newline-joined string
+     * {@code method\npath\ntimestamp\nnonce\nbodySha256Hex} (empty string when
+     * the body hash is null).
+     *
+     * @param signKeyB64    the per-user Base64 signing key (from {@link #deriveKey})
+     * @param method        HTTP method (e.g. {@code POST})
+     * @param path          request path
+     * @param timestamp     {@code X-Timestamp} value (milliseconds)
+     * @param nonce         {@code X-Nonce} value
+     * @param bodySha256Hex lowercase hex SHA-256 of the raw request body
+     * @return the Base64 signature to compare against {@code X-Signature}
      */
     public String sign(String signKeyB64, String method, String path,
                        String timestamp, String nonce, String bodySha256Hex) {
@@ -40,17 +56,43 @@ public class SignatureUtil {
         return Base64.getEncoder().encodeToString(mac);
     }
 
+    /**
+     * Verify a request signature using a constant-time comparison.
+     *
+     * @param providedB64   the {@code X-Signature} value supplied by the client
+     * @param signKeyB64    the per-user Base64 signing key
+     * @param method        HTTP method
+     * @param path          request path
+     * @param timestamp     {@code X-Timestamp} value
+     * @param nonce         {@code X-Nonce} value
+     * @param bodySha256Hex lowercase hex SHA-256 of the raw body
+     * @return {@code true} if the signature matches exactly
+     */
     public boolean verify(String providedB64, String signKeyB64, String method, String path,
                           String timestamp, String nonce, String bodySha256Hex) {
         String expected = sign(signKeyB64, method, path, timestamp, nonce, bodySha256Hex);
         return constantTimeEquals(providedB64, expected);
     }
 
+    /**
+     * Compute the lowercase hex SHA-256 digest of data (used for the body hash).
+     *
+     * @param data raw bytes (may be empty)
+     * @return 64-char lowercase hex string
+     */
     public String sha256Hex(byte[] data) {
         byte[] digest = sha256(data);
         return toHex(digest);
     }
 
+    /**
+     * Compute a raw HMAC-SHA256 over {@code data} with {@code key}.
+     *
+     * @param key  HMAC key bytes
+     * @param data message bytes
+     * @return the raw MAC bytes
+     * @throws IllegalStateException if the MAC cannot be initialized
+     */
     private byte[] hmac(byte[] key, byte[] data) {
         try {
             Mac mac = Mac.getInstance(HMAC_SHA256);
@@ -61,6 +103,13 @@ public class SignatureUtil {
         }
     }
 
+    /**
+     * Compute the raw SHA-256 digest of data.
+     *
+     * @param data raw bytes
+     * @return the 32-byte digest
+     * @throws IllegalStateException if SHA-256 is unavailable
+     */
     private byte[] sha256(byte[] data) {
         try {
             return MessageDigest.getInstance("SHA-256").digest(data);
@@ -69,6 +118,13 @@ public class SignatureUtil {
         }
     }
 
+    /**
+     * Compare two strings in constant time to avoid timing side-channels.
+     *
+     * @param a first string (may be {@code null})
+     * @param b second string (may be {@code null})
+     * @return {@code true} if both are non-null and byte-identical
+     */
     private static boolean constantTimeEquals(String a, String b) {
         if (a == null || b == null) {
             return false;
@@ -85,6 +141,12 @@ public class SignatureUtil {
         return r == 0;
     }
 
+    /**
+     * Convert a byte array to a lowercase hex string.
+     *
+     * @param bytes raw bytes
+     * @return lowercase hex string (two chars per byte)
+     */
     private static String toHex(byte[] bytes) {
         StringBuilder sb = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) {

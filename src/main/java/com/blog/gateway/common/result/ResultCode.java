@@ -29,18 +29,27 @@ public enum ResultCode {
     ENCRYPT_FAILED(4010, "encrypt failed"),
     ACCOUNT_LOCKED(4011, "account locked");
 
+    /** Numeric business code carried in the response body (4xxx = security). */
     private final int code;
+
+    /** Default human-readable message. */
     private final String message;
 
+    /**
+     * @param code    numeric business code
+     * @param message default message
+     */
     ResultCode(int code, String message) {
         this.code = code;
         this.message = message;
     }
 
+    /** @return the numeric business code. */
     public int code() {
         return code;
     }
 
+    /** @return the default message. */
     public String message() {
         return message;
     }

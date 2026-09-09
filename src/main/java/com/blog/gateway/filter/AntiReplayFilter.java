@@ -23,14 +23,26 @@ import java.util.Set;
 @Component
 public class AntiReplayFilter implements WebFilter, Ordered {
 
+    /** HTTP methods exempt from nonce/timestamp checks. */
     private static final Set<HttpMethod> SAFE = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS);
 
+    /** Whether the security filter chain is enabled. */
     private final boolean enabled;
+
+    /** Allowed timestamp clock skew in seconds. */
     private final long skewSeconds;
+
+    /** How long a nonce is remembered (replay window) in seconds. */
     private final long nonceTtlSeconds;
+
     private final NonceStore nonceStore;
     private final FilterResponses filterResponses;
 
+    /**
+     * @param props           bound gateway properties
+     * @param nonceStore      Redis-backed nonce store for replay detection
+     * @param filterResponses helper for writing standardized rejection responses
+     */
     public AntiReplayFilter(GatewayProps props, NonceStore nonceStore, FilterResponses filterResponses) {
         this.enabled = props.security() != null && props.security().enabled();
         this.skewSeconds = props.security() == null ? 300 : props.security().replayTimestampSkewSeconds();
@@ -39,6 +51,15 @@ public class AntiReplayFilter implements WebFilter, Ordered {
         this.filterResponses = filterResponses;
     }
 
+    /**
+     * Reject replayed or stale requests: require a fresh nonce and a timestamp
+     * within the configured skew, then atomically claim the nonce in Redis.
+     *
+     * @param exchange the current server exchange
+     * @param chain    the remaining filter chain
+     * @return completion signal; rejects with {@link ResultCode#REPLAY_DETECTED}
+     *         on missing/invalid headers, stale timestamp, or a reused nonce
+     */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         if (!enabled) {
@@ -77,6 +98,7 @@ public class AntiReplayFilter implements WebFilter, Ordered {
                 });
     }
 
+    /** @return order {@code -120}: after CSRF, before JWT auth. */
     @Override
     public int getOrder() {
         return -120;

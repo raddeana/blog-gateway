@@ -21,10 +21,17 @@ import java.util.List;
 @Component
 public class PermissionFilter implements WebFilter, Ordered {
 
+    /** Whether the security filter chain is enabled. */
     private final boolean enabled;
+
     private final PermissionService permissionService;
     private final FilterResponses filterResponses;
 
+    /**
+     * @param props             bound gateway properties
+     * @param permissionService route-rule / permission matching helper
+     * @param filterResponses   helper for writing standardized rejection responses
+     */
     public PermissionFilter(GatewayProps props, PermissionService permissionService,
                             FilterResponses filterResponses) {
         this.enabled = props.security() != null && props.security().enabled();
@@ -32,6 +39,15 @@ public class PermissionFilter implements WebFilter, Ordered {
         this.filterResponses = filterResponses;
     }
 
+    /**
+     * Enforce route-level authorization: if the matched route requires a permission,
+     * ensure the caller's JWT permissions include it.
+     *
+     * @param exchange the current server exchange
+     * @param chain    the remaining filter chain
+     * @return completion signal; rejects with {@link ResultCode#NO_PERMISSION} when
+     *         the required permission is absent
+     */
     @Override
     @SuppressWarnings("unchecked")
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -52,6 +68,7 @@ public class PermissionFilter implements WebFilter, Ordered {
         return chain.filter(exchange);
     }
 
+    /** @return order {@code -20}: after rate-limit, before secondary-auth. */
     @Override
     public int getOrder() {
         return -20;

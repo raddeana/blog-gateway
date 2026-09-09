@@ -15,6 +15,10 @@ import java.util.List;
 @Component
 public class RateLimiter {
 
+    /**
+     * Lua script: INCR the bucket, set EXPIRE on first hit, and return 1 if under
+     * the limit, 0 if over. Executed atomically server-side.
+     */
     private static final DefaultRedisScript<Long> SCRIPT = new DefaultRedisScript<>(
             """
             local c = redis.call('INCR', KEYS[1])
@@ -32,15 +36,22 @@ public class RateLimiter {
 
     private final ReactiveStringRedisTemplate redis;
 
+    /**
+     * @param redis reactive Redis template used to run the rate-limit Lua script
+     */
     public RateLimiter(ReactiveStringRedisTemplate redis) {
         this.redis = redis;
     }
 
     /**
+     * Check whether a request is within the rate limit for a bucket.
+     *
      * @param key           rate-limit bucket key (e.g. {@code gw:rl:uid:123})
-     * @param windowSeconds rolling window length
+     * @param windowSeconds fixed window length in seconds
      * @param maxRequests   max requests allowed within the window
-     * @return {@code true} if the request is allowed, {@code false} if exceeded.
+     * @return {@code true} if the request is allowed, {@code false} if exceeded;
+     *         fails open to {@code true} on Redis errors so an outage does not
+     *         block all traffic
      */
     public Mono<Boolean> allow(String key, int windowSeconds, int maxRequests) {
         return Flux.from(redis.execute(SCRIPT,

@@ -14,11 +14,20 @@ public class SecondaryAuthService {
 
     private final JwtUtil jwtUtil;
 
+    /**
+     * @param jwtUtil JWT parser used to validate secondary tokens
+     */
     public SecondaryAuthService(JwtUtil jwtUtil) {
         this.jwtUtil = jwtUtil;
     }
 
-    /** Verify the secondary token; returns uid on success. */
+    /**
+     * Verify a secondary token and extract its subject.
+     *
+     * @param token the {@code X-Secondary-Token} value
+     * @return the token's subject (uid) when valid and of type {@code secondary};
+     *         {@code null} when blank, malformed, expired, or the wrong token type
+     */
     public String verify(String token) {
         if (token == null || token.isBlank()) {
             return null;

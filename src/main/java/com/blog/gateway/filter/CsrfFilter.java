@@ -33,12 +33,21 @@ import java.util.Set;
 @Component
 public class CsrfFilter implements WebFilter, Ordered {
 
+    /** HTTP methods that do not mutate state and are exempt from CSRF checks. */
     private static final Set<HttpMethod> SAFE = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS);
 
+    /** Whether the security filter chain is enabled. */
     private final boolean enabled;
+
+    /** Allowed Origin/Referer hosts (scheme://host[:port]) from config. */
     private final Set<String> allowedOrigins;
+
     private final FilterResponses filterResponses;
 
+    /**
+     * @param props           bound gateway properties
+     * @param filterResponses helper for writing standardized rejection responses
+     */
     public CsrfFilter(GatewayProps props, FilterResponses filterResponses) {
         this.enabled = props.security() != null && props.security().enabled();
         List<String> origins = props.security() == null ? List.of() : props.security().csrfAllowedOrigins();
@@ -46,6 +55,14 @@ public class CsrfFilter implements WebFilter, Ordered {
         this.filterResponses = filterResponses;
     }
 
+    /**
+     * Enforce CSRF protection on state-changing requests: allow-list the Origin and
+     * require a matching double-submit token (header vs cookie).
+     *
+     * @param exchange the current server exchange
+     * @param chain    the remaining filter chain
+     * @return completion signal; rejects with {@link ResultCode#CSRF_INVALID} on failure
+     */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         if (!enabled) {
@@ -78,6 +95,13 @@ public class CsrfFilter implements WebFilter, Ordered {
         return chain.filter(exchange);
     }
 
+    /**
+     * Check the request Origin (falling back to Referer) against the allow-list.
+     *
+     * @param req the incoming request
+     * @return {@code true} if the origin is allowed, or if neither header is present
+     *         (non-browser client; deferred to the token check)
+     */
     private boolean originAllowed(ServerHttpRequest req) {
         String origin = req.getHeaders().getOrigin();
         if (origin == null || origin.isBlank()) {
@@ -91,6 +115,12 @@ public class CsrfFilter implements WebFilter, Ordered {
         return allowedOrigins.contains(origin);
     }
 
+    /**
+     * Extract the scheme://host[:port] origin from a full URI string.
+     *
+     * @param uri a Referer or Origin URL
+     * @return the origin, or {@code null} if the URI is malformed
+     */
     private static String originFromUri(String uri) {
         try {
             URI u = URI.create(uri);
@@ -101,6 +131,13 @@ public class CsrfFilter implements WebFilter, Ordered {
         }
     }
 
+    /**
+     * Compare two tokens in constant time to avoid timing leaks.
+     *
+     * @param a first token
+     * @param b second token
+     * @return {@code true} if non-null, same length and identical
+     */
     private static boolean constantTimeEquals(String a, String b) {
         if (a == null || b == null || a.length() != b.length()) {
             return false;
@@ -112,6 +149,7 @@ public class CsrfFilter implements WebFilter, Ordered {
         return r == 0;
     }
 
+    /** @return order {@code -150}: after illegal-char, before anti-replay. */
     @Override
     public int getOrder() {
         return -150;

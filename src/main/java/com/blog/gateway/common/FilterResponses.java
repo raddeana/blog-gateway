@@ -30,23 +30,58 @@ public class FilterResponses {
 
     private final ObjectMapper objectMapper;
 
+    /**
+     * @param objectMapper the container-managed JSON mapper (consistent app-wide config)
+     */
     public FilterResponses(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
 
+    /**
+     * Reject with the result code's default message and HTTP status.
+     *
+     * @param exchange current exchange
+     * @param rc       the result code
+     * @return completion signal that writes the response
+     */
     public Mono<Void> reject(ServerWebExchange exchange, ResultCode rc) {
         return reject(exchange, rc, rc.message(), defaultStatus(rc));
     }
 
+    /**
+     * Reject with a custom message and the result code's default HTTP status.
+     *
+     * @param exchange current exchange
+     * @param rc       the result code
+     * @param message  detail message for the body
+     * @return completion signal that writes the response
+     */
     public Mono<Void> reject(ServerWebExchange exchange, ResultCode rc, String message) {
         return reject(exchange, rc, message, defaultStatus(rc));
     }
 
+    /**
+     * Reject with an explicit code, message and HTTP status.
+     *
+     * @param exchange current exchange
+     * @param rc       the result code
+     * @param message  detail message for the body
+     * @param status   HTTP status to set
+     * @return completion signal that writes the response
+     */
     public Mono<Void> reject(ServerWebExchange exchange, ResultCode rc, String message, HttpStatus status) {
         Result<Void> body = Result.fail(rc, message);
         return writeJson(exchange, body, status);
     }
 
+    /**
+     * Serialize a body to JSON and write it with the given status.
+     *
+     * @param exchange current exchange
+     * @param body     object to serialize
+     * @param status   HTTP status to set
+     * @return completion signal; falls back to a generic 500 body on serialization error
+     */
     public Mono<Void> writeJson(ServerWebExchange exchange, Object body, HttpStatus status) {
         byte[] bytes;
         try {
@@ -62,6 +97,12 @@ public class FilterResponses {
         return exchange.getResponse().writeWith(Mono.just(buffer));
     }
 
+    /**
+     * Map a result code to its conventional HTTP status.
+     *
+     * @param rc the result code
+     * @return the matching HTTP status (400/401/403/404/409/429/500)
+     */
     private static HttpStatus defaultStatus(ResultCode rc) {
         return switch (rc) {
             case BAD_REQUEST, ILLEGAL_CHAR -> HttpStatus.BAD_REQUEST;

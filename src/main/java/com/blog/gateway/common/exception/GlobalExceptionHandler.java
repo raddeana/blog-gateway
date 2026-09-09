@@ -20,12 +20,24 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    /**
+     * Handle business exceptions, preserving their result code and HTTP status.
+     *
+     * @param ex the business exception
+     * @return a response entity with the matching status and a failed result body
+     */
     @ExceptionHandler(BizException.class)
     public ResponseEntity<Result<Void>> handleBiz(BizException ex) {
         return ResponseEntity.status(ex.httpStatus())
                 .body(Result.fail(ex.resultCode(), ex.getMessage()));
     }
 
+    /**
+     * Handle bean-validation failures (e.g. blank required fields).
+     *
+     * @param ex the bind exception
+     * @return a 400 response naming the first invalid field
+     */
     @ExceptionHandler(WebExchangeBindException.class)
     public ResponseEntity<Result<Void>> handleBind(WebExchangeBindException ex) {
         String msg = ex.getFieldErrors().stream()
@@ -36,12 +48,24 @@ public class GlobalExceptionHandler {
                 .body(Result.fail(ResultCode.BAD_REQUEST, msg));
     }
 
+    /**
+     * Handle illegal-argument exceptions as bad requests.
+     *
+     * @param ex the illegal argument exception
+     * @return a 400 response with the exception message
+     */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Result<Void>> handleIllegal(IllegalArgumentException ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(Result.fail(ResultCode.BAD_REQUEST, ex.getMessage()));
     }
 
+    /**
+     * Fallback handler for any unexpected error.
+     *
+     * @param ex the uncaught exception
+     * @return a 500 response; the error is logged server-side
+     */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Result<Void>> handleOther(Exception ex) {
         log.error("unexpected error", ex);

@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
  */
 public final class CharBlacklist {
 
+    /** Utility class; not instantiable. */
     private CharBlacklist() {}
 
     /** Control characters except tab(0x09), LF(0x0A), CR(0x0D). */
@@ -44,7 +45,11 @@ public final class CharBlacklist {
     };
 
     /**
-     * @return the first matched reason, or {@code null} if input is clean.
+     * Scan a string for dangerous content.
+     *
+     * @param input the value to check (may be {@code null})
+     * @return the first matched reason (null byte / control char / SQLi / XSS),
+     *         or {@code null} if the input is clean or {@code null}
      */
     public static String detect(String input) {
         if (input == null) {

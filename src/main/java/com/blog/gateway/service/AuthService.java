@@ -30,15 +30,33 @@ import java.util.UUID;
 @Service
 public class AuthService {
 
+    /** Reactive user lookup (MySQL via R2DBC). */
     private final UserStore userStore;
+
+    /** Verifies {@code {noop}}/{@code {bcrypt}} prefixed stored passwords. */
     private final PasswordEncoder passwordEncoder;
+
     private final JwtUtil jwtUtil;
     private final SignatureUtil signatureUtil;
     private final TokenBlacklist tokenBlacklist;
+
+    /** Master secret for deriving per-user signing keys. */
     private final String signSecret;
+
+    /** Access token lifetime in seconds. */
     private final long accessTtl;
+
+    /** Secondary token lifetime in seconds. */
     private final long secondaryTtl;
 
+    /**
+     * @param userStore       reactive user lookup
+     * @param passwordEncoder password matcher
+     * @param jwtUtil         JWT issuer/parser
+     * @param signatureUtil   per-user signKey derivation
+     * @param tokenBlacklist  logout blacklist
+     * @param props           bound gateway properties (reads sign secret and TTLs)
+     */
     public AuthService(UserStore userStore,
                        PasswordEncoder passwordEncoder,
                        JwtUtil jwtUtil,
@@ -55,6 +73,13 @@ public class AuthService {
         this.secondaryTtl = props.jwt().secondaryTokenTtl();
     }
 
+    /**
+     * Authenticate a user and mint access/refresh tokens plus a per-user signKey.
+     *
+     * @param req login credentials
+     * @return the login response with tokens, signKey and CSRF token
+     * @throws BizException {@link ResultCode#UNAUTHORIZED} on unknown user or bad password
+     */
     public Mono<LoginResponse> login(LoginRequest req) {
         return userStore.findByUsername(req.username())
                 .switchIfEmpty(Mono.error(new BizException(ResultCode.UNAUTHORIZED, "invalid username or password")))
@@ -72,7 +97,12 @@ public class AuthService {
                 });
     }
 
-    /** Revoke the access token's jti for its remaining lifetime. */
+    /**
+     * Revoke an access token by blacklisting its jti until it naturally expires.
+     *
+     * @param accessToken the raw access token (may be {@code null} or already invalid)
+     * @return completion signal; no-op when the token is absent or unparseable
+     */
     public Mono<Void> logout(String accessToken) {
         if (accessToken == null || accessToken.isBlank()) {
             return Mono.empty();
@@ -89,7 +119,14 @@ public class AuthService {
         return tokenBlacklist.revoke(jti, remaining);
     }
 
-    /** Exchange a refresh token for a new access token. */
+    /**
+     * Exchange a valid refresh token for a new access token.
+     *
+     * @param req refresh request carrying the refresh token
+     * @return a login response with the new access token and the original refresh token
+     * @throws BizException {@link ResultCode#TOKEN_INVALID} if the token is invalid/not a
+     *                      refresh token, or {@link ResultCode#UNAUTHORIZED} if the user is gone
+     */
     public Mono<LoginResponse> refresh(RefreshRequest req) {
         Claims claims;
         try {
@@ -114,7 +151,14 @@ public class AuthService {
                 });
     }
 
-    /** Secondary password verification: returns a short-lived token. */
+    /**
+     * Verify the user's password for step-up access and issue a short-lived token.
+     *
+     * @param uid         the authenticated user id (JWT subject)
+     * @param rawPassword the password submitted for the second verification
+     * @return a response with the secondary token and its TTL
+     * @throws BizException {@link ResultCode#UNAUTHORIZED} if the user is gone or password mismatches
+     */
     public Mono<SecondaryAuthResponse> secondary(String uid, String rawPassword) {
         return userStore.findByUsername(uid)
                 .switchIfEmpty(Mono.error(new BizException(ResultCode.UNAUTHORIZED, "secondary password incorrect")))
@@ -127,6 +171,12 @@ public class AuthService {
                 });
     }
 
+    /**
+     * Look up the permission codes for a user id.
+     *
+     * @param uid the user id (username)
+     * @return the permission list; empty when the user is not found
+     */
     public Mono<List<String>> permsForUid(String uid) {
         return userStore.findByUsername(uid)
                 .map(AuthUser::permissions)

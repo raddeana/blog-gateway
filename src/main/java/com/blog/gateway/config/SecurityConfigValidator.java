@@ -26,6 +26,14 @@ public class SecurityConfigValidator implements EnvironmentPostProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(SecurityConfigValidator.class);
 
+    /**
+     * Bind {@code gateway.*} properties and run secret validation before the context
+     * refreshes.
+     *
+     * @param environment the environment about to be used by the application
+     * @param application  the Spring Boot application (unused)
+     * @throws IllegalStateException if configuration cannot bind or validation fails
+     */
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         GatewayProps props;
@@ -38,6 +46,13 @@ public class SecurityConfigValidator implements EnvironmentPostProcessor {
         validate(props);
     }
 
+    /**
+     * Validate all mandatory secrets: presence, non-placeholder literal, and length
+     * / format requirements.
+     *
+     * @param props the bound gateway properties
+     * @throws IllegalStateException with a Chinese remediation hint on any violation
+     */
     void validate(GatewayProps props) {
         // ---- JWT secret：≥32 字节，且不是未解析的占位符字面量 ----
         String jwtSecret = props.jwt() == null ? null : props.jwt().secret();
@@ -74,6 +89,14 @@ public class SecurityConfigValidator implements EnvironmentPostProcessor {
         log.info("Security configuration validated (jwt/aes/sign secrets present and well-formed)");
     }
 
+    /**
+     * Assert a secret is present/non-placeholder and meets a minimum UTF-8 byte length.
+     *
+     * @param value    the configured value
+     * @param prop     property path (for error messages)
+     * @param envVar   environment variable name that should provide the value
+     * @param minBytes minimum required length in bytes
+     */
     private void check(String value, String prop, String envVar, int minBytes) {
         checkSecret(value, prop, envVar);
         int len = value.trim().getBytes(StandardCharsets.UTF_8).length;
@@ -83,6 +106,13 @@ public class SecurityConfigValidator implements EnvironmentPostProcessor {
         }
     }
 
+    /**
+     * Assert a secret is non-blank and not an unresolved {@code ${...}} literal.
+     *
+     * @param value  the configured value
+     * @param prop   property path (for error messages)
+     * @param envVar environment variable name that should provide the value
+     */
     private void checkSecret(String value, String prop, String envVar) {
         if (!StringUtils.hasText(value)) {
             throw fail("缺少必填配置 " + prop + "，请设置环境变量 " + envVar);
@@ -94,6 +124,12 @@ public class SecurityConfigValidator implements EnvironmentPostProcessor {
         }
     }
 
+    /**
+     * Build a uniform fail-fast exception with the validator prefix.
+     *
+     * @param message Chinese remediation message
+     * @return the exception to throw
+     */
     private static IllegalStateException fail(String message) {
         return new IllegalStateException("[配置校验失败] " + message);
     }

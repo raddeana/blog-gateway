@@ -20,13 +20,26 @@ import java.net.InetSocketAddress;
 @Component
 public class RateLimitFilter implements WebFilter, Ordered {
 
+    /** Whether the security filter chain is enabled. */
     private final boolean enabled;
+
+    /** Whether rate limiting specifically is enabled. */
     private final boolean rateLimitEnabled;
+
+    /** Rate-limit window length in seconds. */
     private final int windowSeconds;
+
+    /** Maximum requests allowed per identity per window. */
     private final int maxRequests;
+
     private final RateLimiter rateLimiter;
     private final FilterResponses filterResponses;
 
+    /**
+     * @param props           bound gateway properties
+     * @param rateLimiter     Redis Lua fixed-window limiter
+     * @param filterResponses helper for writing standardized rejection responses
+     */
     public RateLimitFilter(GatewayProps props, RateLimiter rateLimiter, FilterResponses filterResponses) {
         this.enabled = props.security() != null && props.security().enabled();
         GatewayProps.Security.RateLimit rl = props.security() == null ? null : props.security().rateLimit();
@@ -37,6 +50,15 @@ public class RateLimitFilter implements WebFilter, Ordered {
         this.filterResponses = filterResponses;
     }
 
+    /**
+     * Apply a fixed-window rate limit per authenticated user (or per client IP for
+     * anonymous traffic).
+     *
+     * @param exchange the current server exchange
+     * @param chain    the remaining filter chain
+     * @return completion signal; rejects with {@link ResultCode#TOO_MANY_REQUESTS}
+     *         when the window quota is exhausted
+     */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         if (!enabled || !rateLimitEnabled) {
@@ -53,6 +75,13 @@ public class RateLimitFilter implements WebFilter, Ordered {
                 });
     }
 
+    /**
+     * Determine the rate-limit bucket identity: authenticated user id if present,
+     * otherwise the first {@code X-Forwarded-For} address or the remote IP.
+     *
+     * @param exchange the current exchange
+     * @return a bucket key such as {@code u:<uid>} or {@code ip:<address>}
+     */
     private String bucketKey(ServerWebExchange exchange) {
         Object uid = exchange.getAttributes().get(SecurityHeaders.ATTR_USER_ID);
         if (uid instanceof String s && !s.isBlank()) {
@@ -67,6 +96,7 @@ public class RateLimitFilter implements WebFilter, Ordered {
         return "ip:" + (remote == null ? "unknown" : remote.getAddress().getHostAddress());
     }
 
+    /** @return order {@code -40}: after anti-tamper, before permission checks. */
     @Override
     public int getOrder() {
         return -40;

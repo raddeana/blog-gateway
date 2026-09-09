@@ -23,11 +23,19 @@ import reactor.core.publisher.Mono;
 @Component
 public class SecondaryAuthFilter implements WebFilter, Ordered {
 
+    /** Whether the security filter chain is enabled. */
     private final boolean enabled;
+
     private final PermissionService permissionService;
     private final SecondaryAuthService secondaryAuthService;
     private final FilterResponses filterResponses;
 
+    /**
+     * @param props                bound gateway properties
+     * @param permissionService    route-rule lookup (secondary flag)
+     * @param secondaryAuthService validates the secondary token
+     * @param filterResponses      helper for writing standardized rejection responses
+     */
     public SecondaryAuthFilter(GatewayProps props, PermissionService permissionService,
                                SecondaryAuthService secondaryAuthService,
                                FilterResponses filterResponses) {
@@ -37,6 +45,15 @@ public class SecondaryAuthFilter implements WebFilter, Ordered {
         this.filterResponses = filterResponses;
     }
 
+    /**
+     * Enforce step-up authentication on secondary-protected routes: require a valid
+     * {@code X-Secondary-Token} whose subject matches the authenticated user.
+     *
+     * @param exchange the current server exchange
+     * @param chain    the remaining filter chain
+     * @return completion signal; rejects with {@link ResultCode#SECONDARY_AUTH_REQUIRED}
+     *         when the token is missing/invalid or bound to a different user
+     */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         if (!enabled) {
@@ -64,6 +81,7 @@ public class SecondaryAuthFilter implements WebFilter, Ordered {
         return chain.filter(exchange);
     }
 
+    /** @return order {@code -10}: last in the security chain, just before forwarding. */
     @Override
     public int getOrder() {
         return -10;

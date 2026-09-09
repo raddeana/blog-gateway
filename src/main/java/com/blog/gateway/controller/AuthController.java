@@ -39,10 +39,21 @@ public class AuthController {
 
     private final AuthService authService;
 
+    /**
+     * @param authService authentication business logic
+     */
     public AuthController(AuthService authService) {
         this.authService = authService;
     }
 
+    /**
+     * Authenticate with username/password and issue tokens. Also sets the CSRF
+     * double-submit cookie.
+     *
+     * @param req      login credentials (validated)
+     * @param exchange current exchange (used to add the Set-Cookie)
+     * @return a successful result wrapping the tokens and signKey
+     */
     @PostMapping("/login")
     public Mono<Result<LoginResponse>> login(@Valid @RequestBody LoginRequest req,
                                              ServerWebExchange exchange) {
@@ -61,6 +72,12 @@ public class AuthController {
                 .map(Result::ok);
     }
 
+    /**
+     * Revoke the current access token (add its jti to the Redis blacklist).
+     *
+     * @param authHeader the {@code Authorization} header (Bearer token), optional
+     * @return an empty successful result
+     */
     @PostMapping("/logout")
     public Mono<Result<Void>> logout(@RequestHeader(value = SecurityHeaders.AUTHORIZATION, required = false)
                                      String authHeader) {
@@ -68,11 +85,24 @@ public class AuthController {
         return authService.logout(token).thenReturn(Result.ok());
     }
 
+    /**
+     * Exchange a valid refresh token for a new access token.
+     *
+     * @param req refresh request containing the refresh token
+     * @return a successful result wrapping the new tokens
+     */
     @PostMapping("/refresh")
     public Mono<Result<LoginResponse>> refresh(@Valid @RequestBody RefreshRequest req) {
         return authService.refresh(req).map(Result::ok);
     }
 
+    /**
+     * Verify the user's password a second time and issue a short-lived step-up token.
+     *
+     * @param req      secondary request containing the password
+     * @param exchange current exchange (to read the authenticated uid)
+     * @return a successful result wrapping the secondary token
+     */
     @PostMapping("/secondary")
     public Mono<Result<SecondaryAuthResponse>> secondary(@Valid @RequestBody SecondaryAuthRequest req,
                                                          ServerWebExchange exchange) {
@@ -80,6 +110,12 @@ public class AuthController {
         return authService.secondary(uid, req.password()).map(Result::ok);
     }
 
+    /**
+     * Validate the current access token and echo the authenticated identity.
+     *
+     * @param exchange current exchange
+     * @return uid, username and a {@code valid} flag (filters already rejected invalid tokens)
+     */
     @GetMapping("/check")
     public Mono<Result<Map<String, Object>>> check(ServerWebExchange exchange) {
         String uid = attribute(exchange, SecurityHeaders.ATTR_USER_ID);
@@ -91,6 +127,12 @@ public class AuthController {
         )));
     }
 
+    /**
+     * Extract the raw token from an Authorization header value.
+     *
+     * @param header the full header value (may be {@code null})
+     * @return the token without the {@code Bearer } prefix, or {@code null}
+     */
     private static String stripBearer(String header) {
         if (header == null) {
             return null;
@@ -100,6 +142,13 @@ public class AuthController {
                 : header.trim();
     }
 
+    /**
+     * Read a String exchange attribute published by the security filters.
+     *
+     * @param exchange current exchange
+     * @param key      attribute key (see {@link SecurityHeaders})
+     * @return the attribute as a string, or {@code null} if absent
+     */
     private static String attribute(ServerWebExchange exchange, String key) {
         Object v = exchange.getAttributes().get(key);
         return v == null ? null : v.toString();

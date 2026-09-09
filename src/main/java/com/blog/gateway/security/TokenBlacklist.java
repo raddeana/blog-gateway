@@ -14,14 +14,25 @@ import java.time.Duration;
 @Component
 public class TokenBlacklist {
 
+    /** Redis key prefix for revoked token jtis. */
     private static final String PREFIX = "gw:blacklist:";
 
     private final ReactiveStringRedisTemplate redis;
 
+    /**
+     * @param redis reactive Redis template for storing blacklist entries
+     */
     public TokenBlacklist(ReactiveStringRedisTemplate redis) {
         this.redis = redis;
     }
 
+    /**
+     * Revoke a token by storing its jti until the token would naturally expire.
+     *
+     * @param jti              the token's unique id claim
+     * @param remainingSeconds seconds until the token's expiry (used as TTL)
+     * @return completion signal; empty when {@code jti} is null or already expired
+     */
     public Mono<Void> revoke(String jti, long remainingSeconds) {
         if (jti == null || remainingSeconds <= 0) {
             return Mono.empty();
@@ -31,6 +42,13 @@ public class TokenBlacklist {
                 .then();
     }
 
+    /**
+     * Check whether a token has been revoked (logged out).
+     *
+     * @param jti the token's unique id claim
+     * @return {@code true} if the jti is in the blacklist; fails open to
+     *         {@code false} on Redis errors so an outage does not block all traffic
+     */
     public Mono<Boolean> isRevoked(String jti) {
         if (jti == null) {
             return Mono.just(false);

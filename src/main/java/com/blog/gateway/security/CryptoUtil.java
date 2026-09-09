@@ -32,16 +32,37 @@ public class CryptoUtil {
 
     private static final Logger log = LoggerFactory.getLogger(CryptoUtil.class);
 
+    /** AES-GCM cipher transformation (GCM = authenticated encryption). */
     private static final String AES_GCM = "AES/GCM/NoPadding";
+
+    /** RSA cipher transformation used to wrap/unwrap per-request AES keys. */
     private static final String RSA = "RSA/ECB/PKCS1Padding";
-    private static final int IV_LEN = 12;     // 96-bit GCM IV
+
+    /** GCM IV length in bytes (96-bit nonce, the recommended size). */
+    private static final int IV_LEN = 12;
+
+    /** GCM authentication tag length in bits. */
     private static final int TAG_LEN_BITS = 128;
 
-    private final byte[] masterAesKey;        // 32 bytes
-    private final PrivateKey rsaPrivate;       // nullable
-    private final PublicKey rsaPublic;        // nullable
+    /** Pre-shared AES master key (16 or 32 bytes) from {@code gateway.security.aes-key}. */
+    private final byte[] masterAesKey;
+
+    /** RSA private key (PKCS#8) for unwrapping data keys; {@code null} when not configured. */
+    private final PrivateKey rsaPrivate;
+
+    /** RSA public key (X.509) for wrapping data keys; {@code null} when not configured. */
+    private final PublicKey rsaPublic;
+
+    /** Cryptographically strong RNG for IVs and generated keys. */
     private final SecureRandom random = new SecureRandom();
 
+    /**
+     * Load the AES master key and optional RSA keypair from configuration.
+     *
+     * @param props bound {@code gateway.*} properties; {@code aes-key} must be hex
+     *              decoding to 16 or 32 bytes
+     * @throws IllegalStateException if the AES key length is invalid
+     */
     public CryptoUtil(GatewayProps props) {
         this.masterAesKey = hexToBytes(props.security().aesKey());
         if (this.masterAesKey.length != 16 && this.masterAesKey.length != 32) {
@@ -52,20 +73,42 @@ public class CryptoUtil {
         this.rsaPublic = loadPublic(props.security().rsaPublicKey());
     }
 
+    /**
+     * @return {@code true} if both an RSA private and public key were successfully loaded
+     */
     public boolean rsaAvailable() {
         return rsaPrivate != null && rsaPublic != null;
     }
 
-    /** Encrypt plaintext with the master key; returns Base64(iv||cipher). */
+    /**
+     * Encrypt plaintext with the master AES key.
+     *
+     * @param plaintext raw bytes to encrypt
+     * @return Base64-encoded {@code IV(12B) || ciphertext+tag}
+     */
     public String encryptB64(byte[] plaintext) {
         return encryptB64(masterAesKey, plaintext);
     }
 
-    /** Decrypt Base64(iv||cipher) produced by {@link #encryptB64}. */
+    /**
+     * Decrypt a master-key-encrypted payload.
+     *
+     * @param b64 Base64 of {@code IV(12B) || ciphertext+tag}
+     * @return the decrypted plaintext bytes
+     * @throws IllegalStateException if decryption fails (bad key, tampered tag, etc.)
+     */
     public byte[] decryptB64(String b64) {
         return decryptB64(masterAesKey, b64);
     }
 
+    /**
+     * Encrypt plaintext with an explicit AES key (master key or a per-request key).
+     *
+     * @param aesKey    16- or 32-byte AES key
+     * @param plaintext raw bytes to encrypt
+     * @return Base64-encoded {@code IV(12B) || ciphertext+tag}
+     * @throws IllegalStateException if encryption fails
+     */
     public String encryptB64(byte[] aesKey, byte[] plaintext) {
         try {
             byte[] iv = new byte[IV_LEN];
@@ -83,6 +126,14 @@ public class CryptoUtil {
         }
     }
 
+    /**
+     * Decrypt a payload using an explicit AES key.
+     *
+     * @param aesKey 16- or 32-byte AES key matching the one used to encrypt
+     * @param b64    Base64 of {@code IV(12B) || ciphertext+tag}
+     * @return the decrypted plaintext bytes
+     * @throws IllegalStateException if decryption fails
+     */
     public byte[] decryptB64(byte[] aesKey, String b64) {
         try {
             byte[] data = Base64.getDecoder().decode(b64);
@@ -99,7 +150,13 @@ public class CryptoUtil {
         }
     }
 
-    /** Unwrap a per-request AES key (Base64 RSA ciphertext) using the RSA private key. */
+    /**
+     * Unwrap a per-request AES key that was encrypted with the RSA public key.
+     *
+     * @param rsaCipherB64 Base64 RSA ciphertext of the AES key (from {@code X-Data-Key})
+     * @return the raw AES key bytes
+     * @throws IllegalStateException if RSA is not configured or unwrapping fails
+     */
     public byte[] unwrapDataKey(String rsaCipherB64) {
         if (rsaPrivate == null) {
             throw new IllegalStateException("RSA private key not configured");
@@ -113,7 +170,13 @@ public class CryptoUtil {
         }
     }
 
-    /** Wrap a random AES key with the RSA public key (server-side demo utility). */
+    /**
+     * Wrap an AES key with the RSA public key (server-side demo / key-minting utility).
+     *
+     * @param aesKey raw AES key bytes
+     * @return Base64 RSA ciphertext of the key
+     * @throws IllegalStateException if RSA is not configured or wrapping fails
+     */
     public String wrapDataKey(byte[] aesKey) {
         if (rsaPublic == null) {
             throw new IllegalStateException("RSA public key not configured");
@@ -127,7 +190,12 @@ public class CryptoUtil {
         }
     }
 
-    /** Generate a random 256-bit AES key (used to mint a per-request key). */
+    /**
+     * Generate a random 256-bit AES key for per-request encryption.
+     *
+     * @return the raw 32-byte AES key
+     * @throws IllegalStateException if key generation fails
+     */
     public byte[] randomAesKey() {
         try {
             KeyGenerator g = KeyGenerator.getInstance("AES");
@@ -141,6 +209,12 @@ public class CryptoUtil {
 
     // ---- key loading ----
 
+    /**
+     * Load an RSA private key from a Base64 DER (PKCS#8) string.
+     *
+     * @param b64 Base64 DER, or {@code null}/blank/placeholder
+     * @return the private key, or {@code null} if absent/invalid (RSA then disabled)
+     */
     private PrivateKey loadPrivate(String b64) {
         if (b64 == null || b64.isBlank()) {
             return null;
@@ -155,6 +229,12 @@ public class CryptoUtil {
         }
     }
 
+    /**
+     * Load an RSA public key from a Base64 DER (X.509) string.
+     *
+     * @param b64 Base64 DER, or {@code null}/blank/placeholder
+     * @return the public key, or {@code null} if absent/invalid
+     */
     private PublicKey loadPublic(String b64) {
         if (b64 == null || b64.isBlank()) {
             return null;
@@ -169,6 +249,12 @@ public class CryptoUtil {
         }
     }
 
+    /**
+     * Decode a hexadecimal string to bytes.
+     *
+     * @param hex even-length hex string (e.g. the {@code aes-key} config value)
+     * @return the decoded byte array
+     */
     private static byte[] hexToBytes(String hex) {
         int len = hex.length();
         byte[] out = new byte[len / 2];

@@ -25,18 +25,35 @@ import java.util.Set;
 @Component
 public class AntiTamperFilter implements WebFilter, Ordered {
 
+    /** HTTP methods exempt from signature verification. */
     private static final Set<HttpMethod> SAFE = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS);
 
+    /** Whether the security filter chain is enabled. */
     private final boolean enabled;
+
     private final SignatureUtil signatureUtil;
     private final FilterResponses filterResponses;
 
+    /**
+     * @param props           bound gateway properties
+     * @param signatureUtil   HMAC signing/verification helper
+     * @param filterResponses helper for writing standardized rejection responses
+     */
     public AntiTamperFilter(GatewayProps props, SignatureUtil signatureUtil, FilterResponses filterResponses) {
         this.enabled = props.security() != null && props.security().enabled();
         this.signatureUtil = signatureUtil;
         this.filterResponses = filterResponses;
     }
 
+    /**
+     * Verify the HMAC-SHA256 request signature for authenticated write requests,
+     * binding method/path/timestamp/nonce/body so any tampering invalidates it.
+     *
+     * @param exchange the current server exchange
+     * @param chain    the remaining filter chain
+     * @return completion signal; rejects with {@link ResultCode#SIGNATURE_INVALID}
+     *         on missing headers or a mismatched signature
+     */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         if (!enabled) {
@@ -71,11 +88,18 @@ public class AntiTamperFilter implements WebFilter, Ordered {
         return chain.filter(exchange);
     }
 
+    /**
+     * Read the decrypted plaintext body cached by {@link CryptoFilter}.
+     *
+     * @param exchange the current exchange
+     * @return the plain body bytes, or an empty array for bodiless requests
+     */
     private static byte[] bodyBytes(ServerWebExchange exchange) {
         Object o = exchange.getAttributes().get(SecurityHeaders.ATTR_PLAIN_BODY);
         return o instanceof byte[] b ? b : new byte[0];
     }
 
+    /** @return order {@code -60}: after crypto (body is decrypted), before rate-limit. */
     @Override
     public int getOrder() {
         return -60;

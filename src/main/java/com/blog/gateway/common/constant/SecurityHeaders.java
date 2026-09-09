@@ -5,6 +5,7 @@ package com.blog.gateway.common.constant;
  */
 public final class SecurityHeaders {
 
+    /** Utility class; not instantiable. */
     private SecurityHeaders() {}
 
     // ---- auth ----

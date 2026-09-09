@@ -19,14 +19,29 @@ import reactor.core.publisher.Mono;
 @Component
 public class IllegalCharFilter implements WebFilter, Ordered {
 
+    /** Whether the security filter chain is enabled. */
     private final boolean enabled;
+
     private final FilterResponses filterResponses;
 
+    /**
+     * @param props           bound gateway properties (reads {@code security.enabled})
+     * @param filterResponses helper for writing standardized rejection responses
+     */
     public IllegalCharFilter(GatewayProps props, FilterResponses filterResponses) {
         this.enabled = props.security() != null && props.security().enabled();
         this.filterResponses = filterResponses;
     }
 
+    /**
+     * Reject the request if the path or any query parameter contains a blacklisted
+     * character (XSS / injection fragments). Body checks run later in
+     * {@link CryptoFilter} after decryption.
+     *
+     * @param exchange the current server exchange
+     * @param chain    the remaining filter chain
+     * @return completion signal; rejects with {@link ResultCode#ILLEGAL_CHAR} on a hit
+     */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         if (!enabled) {
@@ -50,6 +65,7 @@ public class IllegalCharFilter implements WebFilter, Ordered {
         return chain.filter(exchange);
     }
 
+    /** @return order {@code -200}: runs first in the security chain. */
     @Override
     public int getOrder() {
         return -200;

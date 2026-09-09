@@ -17,8 +17,13 @@ import java.util.Map;
 public class BeansConfig {
 
     /**
-     * Delegating encoder supporting {@code {noop}} (demo) and {@code {bcrypt}} (prod)
-     * prefixed stored passwords.
+     * Delegating encoder supporting {@code {noop}} (demo plaintext) and
+     * {@code {bcrypt}} (production) prefixed stored passwords.
+     *
+     * <p>Defaults to bcrypt for encoding; matching falls back to noop for
+     * legacy/un-prefixed values so demo accounts ({@code {noop}...}) still work.
+     *
+     * @return the configured {@link PasswordEncoder}
      */
     @Bean
     public PasswordEncoder passwordEncoder() {

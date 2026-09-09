@@ -20,10 +20,19 @@ public class UserStore {
 
     private final UserRepository userRepository;
 
+    /**
+     * @param userRepository reactive R2DBC user repository
+     */
     public UserStore(UserRepository userRepository) {
         this.userRepository = userRepository;
     }
 
+    /**
+     * Look up a user by login name and map it to the domain principal.
+     *
+     * @param username the login name (trimmed)
+     * @return the matching {@link AuthUser}, or empty when not found / blank input
+     */
     public Mono<AuthUser> findByUsername(String username) {
         if (username == null || username.isBlank()) {
             return Mono.empty();
@@ -32,6 +41,13 @@ public class UserStore {
                 .map(this::toAuthUser);
     }
 
+    /**
+     * Map a persisted {@link User} entity to an {@link AuthUser}, splitting the
+     * comma-separated permissions column into a list.
+     *
+     * @param u the R2DBC entity
+     * @return the domain principal (uid is the username for JWT consistency)
+     */
     private AuthUser toAuthUser(User u) {
         List<String> perms = u.getPermissions() == null || u.getPermissions().isBlank()
                 ? List.of()

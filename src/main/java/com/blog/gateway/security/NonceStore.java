@@ -15,17 +15,26 @@ import java.time.Duration;
 @Component
 public class NonceStore {
 
+    /** Redis key prefix for seen nonces. */
     private static final String PREFIX = "gw:nonce:";
 
     private final ReactiveStringRedisTemplate redis;
 
+    /**
+     * @param redis reactive Redis template for the nonce set
+     */
     public NonceStore(ReactiveStringRedisTemplate redis) {
         this.redis = redis;
     }
 
     /**
+     * Atomically record a nonce if it has not been seen before.
+     *
+     * @param nonce      the client-supplied {@code X-Nonce} value
+     * @param ttlSeconds how long to remember the nonce (the replay window)
      * @return {@code true} if the nonce is fresh (recorded), {@code false} if it
-     *         already existed (i.e. replay).
+     *         already existed (i.e. replay); fails closed to {@code false} on
+     *         blank nonce or Redis errors
      */
     public Mono<Boolean> checkAndMark(String nonce, long ttlSeconds) {
         if (nonce == null || nonce.isBlank()) {

@@ -14,15 +14,31 @@ import java.util.List;
 @Component
 public class RouteRuleRegistry {
 
+    /** Ordered route security rules (first match wins). */
     private final List<GatewayProps.RouteRule> rules;
+
+    /** Ant-style path matcher shared across lookups. */
     private final AntPathMatcher matcher = new AntPathMatcher();
+
+    /** Whether the security filter chain is enabled ({@code gateway.security.enabled}). */
     private final boolean securityEnabled;
 
+    /**
+     * Build the registry from the bound {@code gateway.route-rules} list.
+     *
+     * @param props bound gateway properties
+     */
     public RouteRuleRegistry(GatewayProps props) {
         this.rules = props.routeRules() == null ? List.of() : new ArrayList<>(props.routeRules());
         this.securityEnabled = props.security() != null && props.security().enabled();
     }
 
+    /**
+     * Find the first rule whose pattern matches the given path.
+     *
+     * @param path request path
+     * @return the matching {@link GatewayProps.RouteRule}, or {@code null} if none matches
+     */
     public GatewayProps.RouteRule get(String path) {
         if (path == null) {
             return null;
@@ -35,6 +51,9 @@ public class RouteRuleRegistry {
         return null;
     }
 
+    /**
+     * @return {@code true} if security filters are enabled
+     */
     public boolean securityEnabled() {
         return securityEnabled;
     }

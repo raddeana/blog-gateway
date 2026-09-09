@@ -29,13 +29,24 @@ import java.util.List;
 @Component
 public class JwtAuthFilter implements WebFilter, Ordered {
 
+    /** Whether the security filter chain is enabled. */
     private final boolean enabled;
+
+    /** Master secret used to derive the per-user signing key exposed downstream. */
     private final String signSecret;
+
     private final JwtUtil jwtUtil;
     private final SignatureUtil signatureUtil;
     private final TokenBlacklist tokenBlacklist;
     private final FilterResponses filterResponses;
 
+    /**
+     * @param props           bound gateway properties
+     * @param jwtUtil         JWT parser/issuer
+     * @param signatureUtil   used to derive the per-user signKey attribute
+     * @param tokenBlacklist  Redis logout blacklist
+     * @param filterResponses helper for writing standardized rejection responses
+     */
     public JwtAuthFilter(GatewayProps props, JwtUtil jwtUtil,
                          SignatureUtil signatureUtil, TokenBlacklist tokenBlacklist,
                          FilterResponses filterResponses) {
@@ -47,6 +58,14 @@ public class JwtAuthFilter implements WebFilter, Ordered {
         this.filterResponses = filterResponses;
     }
 
+    /**
+     * Authenticate the Bearer access token: parse/verify it, ensure it is an access
+     * type and not revoked, then publish identity attributes to the exchange.
+     *
+     * @param exchange the current server exchange
+     * @param chain    the remaining filter chain
+     * @return completion signal; rejects 401/expired/invalid/revoked as appropriate
+     */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         if (!enabled) {
@@ -90,6 +109,7 @@ public class JwtAuthFilter implements WebFilter, Ordered {
                 });
     }
 
+    /** @return order {@code -100}: after anti-replay, before crypto. */
     @Override
     public int getOrder() {
         return -100;

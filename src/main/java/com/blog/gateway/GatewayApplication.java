@@ -14,6 +14,11 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 @SpringBootApplication
 public class GatewayApplication {
 
+    /**
+     * Bootstrap the Spring Cloud Gateway application.
+     *
+     * @param args command-line arguments (e.g. {@code --spring.profiles.active=prod})
+     */
     public static void main(String[] args) {
         SpringApplication.run(GatewayApplication.class, args);
     }
