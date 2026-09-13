@@ -74,6 +74,9 @@ class GatewaySecurityIntegrationTest {
 
     @DynamicPropertySource
     static void overrideRoutes(DynamicPropertyRegistry registry) {
+        // Disable Nacos discovery for tests — no Nacos server available in CI/local test runs
+        registry.add("spring.cloud.nacos.discovery.enabled", () -> "false");
+
         // Use H2 R2DBC in-memory DB (MySQL mode) for integration tests — no external MySQL needed
         registry.add("spring.r2dbc.url", () -> "r2dbc:h2:mem:///blog_gateway_test;MODE=MySQL;DB_CLOSE_DELAY=-1");
         registry.add("spring.r2dbc.username", () -> "sa");

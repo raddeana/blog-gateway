@@ -7,7 +7,7 @@
 | 项 | 选型 |
 |---|---|
 | 框架 | Spring Boot 3.4.3 + Spring Cloud Gateway 2024.0.x（WebFlux 反应式）|
-| JDK | Java 24（pom `--release 24`，JDK 17+ 均可编译运行）|
+| JDK | Java 17（pom `--release 17`，JDK 17+ 均可编译运行）|
 | 构建 | Maven（单模块）|
 | 认证 | JWT（jjwt 0.12.6），无状态 |
 | 存储 | Redis（Reactive）— nonce 去重 / token 黑名单 / 限流计数 |

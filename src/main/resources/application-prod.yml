@@ -54,23 +54,26 @@ spring:
     init:
       mode: never            # 生产手动建表，不在启动时执行 schema.sql
 
-  # ---------- 下游服务路由（uri 指向真实微服务，由环境变量注入） ----------
+  # ---------- Nacos 注册中心 + 下游服务路由（lb:// 通过注册中心解析实例） ----------
   cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
     gateway:
       discovery:
         locator:
           enabled: false
       routes:
         - id: blog-service
-          uri: ${BLOG_SERVICE_URI:http://blog-service:9001}
+          uri: lb://blog-service
           predicates:
             - Path=/api/blog/**
         - id: blog-admin
-          uri: ${BLOG_SERVICE_URI:http://blog-service:9001}
+          uri: lb://blog-service
           predicates:
             - Path=/api/blog/admin/**
         - id: user-service
-          uri: ${USER_SERVICE_URI:http://user-service:9002}
+          uri: lb://user-service
           predicates:
             - Path=/api/user/**
 

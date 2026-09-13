@@ -26,22 +26,26 @@ spring:
       mode: always
       schema-locations: classpath:schema.sql
   cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
     gateway:
       discovery:
         locator:
           enabled: false
       # Auth endpoints (/auth/**) are served by the gateway itself and are NOT proxied.
+      # Routes resolve upstream services via Nacos discovery (lb://).
       routes:
         - id: blog-service
-          uri: http://127.0.0.1:9001
+          uri: lb://blog-service
           predicates:
             - Path=/api/blog/**
         - id: blog-admin
-          uri: http://127.0.0.1:9001
+          uri: lb://blog-service
           predicates:
             - Path=/api/blog/admin/**
         - id: user-service
-          uri: http://127.0.0.1:9002
+          uri: lb://user-service
           predicates:
             - Path=/api/user/**
 
