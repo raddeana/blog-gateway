@@ -30,15 +30,25 @@ public class UserStore {
     /**
      * Look up a user by login name and map it to the domain principal.
      *
+     * <p>Disabled users ({@code status != 1}) are treated as not found so they
+     * cannot authenticate; the caller receives the same "invalid username or
+     * password" error as a genuinely unknown user (no information leak).
+     *
      * @param username the login name (trimmed)
-     * @return the matching {@link AuthUser}, or empty when not found / blank input
+     * @return the matching {@link AuthUser}, or empty when not found / blank input / disabled
      */
     public Mono<AuthUser> findByUsername(String username) {
         if (username == null || username.isBlank()) {
             return Mono.empty();
         }
         return userRepository.findByUsername(username.trim())
-                .map(this::toAuthUser);
+                .handle((user, sink) -> {
+                    // 状态：1-正常，0-禁用（与 blog-user-services 约定一致）
+                    if (user.getStatus() != null && user.getStatus() != 1) {
+                        return;
+                    }
+                    sink.next(toAuthUser(user));
+                });
     }
 
     /**

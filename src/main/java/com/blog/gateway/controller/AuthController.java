@@ -9,7 +9,6 @@ import com.blog.gateway.domain.dto.SecondaryAuthRequest;
 import com.blog.gateway.domain.dto.SecondaryAuthResponse;
 import com.blog.gateway.service.AuthService;
 import jakarta.validation.Valid;
-import org.springframework.http.HttpCookie;
 import org.springframework.http.ResponseCookie;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
